@@ -441,7 +441,10 @@ local function ragebot_initialize(
                     table.remove(activeBarriers, table.find(activeBarriers, currentHit.Instance))
                 else
                     if currentHit then
-                        table.insert(candidatePositions, currentHit.Position - direction * 10)
+                        local candidate = currentHit.Position - direction * 10
+                        if candidate.Y > origin.Y - 40 then
+                            table.insert(candidatePositions, candidate)
+                        end
                     end
                     break
                 end
@@ -473,11 +476,138 @@ local function ragebot_initialize(
     local constants = require(resolvePath(replicatedStorage, "Modules", "CONSTANTS"))
     if constants.IS_PRIVATE_SERVER or game.PlaceId ~= 17625359962 then
         local function ragebot_random_unit_offset()
-            return neutralDependency9(Random.new():NextUnitVector() * 2147483647)
+            return CFrame.new(
+                math.random(-8000000, -800000),
+                math.random(6000, 9000),
+                math.random(-8000000, -800000)
+            )
         end
         selectedAttackResolver = ragebot_random_unit_offset
     else
         selectedAttackResolver = ragebot_resolve_current_attack
+    end
+    
+    local ragebot_original_resolver = selectedAttackResolver
+    local baitEnabled = false
+    local baitPhase = "attack"
+    local baitPhaseEnd = 0
+    local baitTimed = false
+    local baitAnchor = nil
+    local baitAttackWindow = 0.2
+    local economizeEnabled = false
+    local economizeWhiffPart = nil
+    local economizeWhiffCount = 0
+    local economizeWhiffHealth = 0
+    local economizeStalledAt = 0
+    
+    local function ragebot_flag(container, name)
+        if type(container) ~= "table" then
+            return nil
+        end
+        local ok, element = pcall(function()
+            return container[name]
+        end)
+        if ok then
+            return element
+        end
+        return rawget(container, name)
+    end
+    
+    local baitToggle = ragebot_flag(Toggles, "ragebot_bait")
+    if baitToggle then
+        baitEnabled = baitToggle.Value and true or false
+        baitToggle:OnChanged(function(value)
+            baitEnabled = value and true or false
+            baitTimed = false
+            baitPhase = "attack"
+            baitPhaseEnd = 0
+        end)
+    end
+    
+    local economizeToggle = ragebot_flag(Toggles, "ragebot_economize")
+    if economizeToggle then
+        economizeEnabled = economizeToggle.Value and true or false
+        economizeToggle:OnChanged(function(value)
+            economizeEnabled = value and true or false
+            economizeWhiffPart = nil
+            economizeWhiffCount = 0
+        end)
+    end
+    
+    local function ragebot_ping_settle()
+        local ping = 0
+        pcall(function()
+            ping = localPlayer:GetNetworkPing()
+        end)
+        if type(ping) ~= "number" or ping <= 0 then
+            ping = 0.08
+        end
+        return math.clamp(ping * 0.5 + 0.05, 0.05, 0.3)
+    end
+    
+    local function ragebot_bait_anchor(targetPart)
+        if not targetPart or not targetPart.Parent then
+            return ragebot_original_resolver()
+        end
+        local basePosition = clientPosition
+        if not basePosition then
+            basePosition = targetPart.Position
+        end
+        local targetPosition = targetPart.Position
+        local toward = basePosition - targetPosition
+        local flat = vector3New(toward.X, 0, toward.Z)
+        local direction
+        if flat.Magnitude > 0.01 then
+            direction = flat.Unit
+        else
+            direction = vector3New(0, 0, 1)
+        end
+        local perpendicular = vector3New(-direction.Z, 0, direction.X)
+        local side = math.random(0, 1) == 1 and 1 or -1
+        local decoyPosition = targetPosition + perpendicular * (12 * side) + vector3New(0, 2, 0)
+        return CFrame.new(decoyPosition, targetPosition)
+    end
+    
+    selectedAttackResolver = function(...)
+        if baitEnabled and baitPhase == "decoy" and baitAnchor then
+            return baitAnchor
+        end
+        return ragebot_original_resolver(...)
+    end
+    
+    local function ragebot_should_commit(standPoint, aimPoint, targetPart)
+        if not targetPart or not targetPart.Parent then
+            return false
+        end
+        local humanoid = targetPart.Parent:FindFirstChildOfClass("Humanoid")
+        if not humanoid then
+            return false
+        end
+        local health = humanoid.Health
+        if health <= 0 then
+            return false
+        end
+        local currentTick = tick()
+        if economizeWhiffPart ~= targetPart then
+            economizeWhiffPart = targetPart
+            economizeWhiffCount = 0
+            economizeWhiffHealth = health
+            economizeStalledAt = 0
+        elseif health < economizeWhiffHealth - 0.01 then
+            economizeWhiffCount = 0
+            economizeWhiffHealth = health
+            economizeStalledAt = 0
+        elseif economizeWhiffCount >= 3 then
+            if economizeStalledAt == 0 then
+                economizeStalledAt = currentTick
+            end
+            if currentTick - economizeStalledAt < 1.5 then
+                return false
+            end
+            economizeStalledAt = currentTick
+            economizeWhiffCount = 0
+        end
+        return true
     end
 
     local voidSpamDelay = 0.05
@@ -502,7 +632,30 @@ local function ragebot_initialize(
     end
     Options.ragebot_void_spam_attack:OnChanged(ragebot_store_offset_value22)
 
-    local function ragebot_advance_worker_window()
+    local function ragebot_advance_worker_window(targetPart)
+        if baitEnabled then
+            local currentTick = tick()
+            if not baitTimed then
+                baitTimed = true
+                baitPhase = "decoy"
+                baitAnchor = ragebot_bait_anchor(targetPart)
+                baitPhaseEnd = currentTick + ragebot_ping_settle()
+                return true
+            end
+            if currentTick < baitPhaseEnd then
+                return baitPhase == "decoy"
+            end
+            if baitPhase == "decoy" then
+                baitPhase = "attack"
+                baitPhaseEnd = currentTick + ragebot_ping_settle() + baitAttackWindow
+            else
+                baitPhase = "decoy"
+                baitAnchor = ragebot_bait_anchor(targetPart)
+                baitPhaseEnd = currentTick + ragebot_ping_settle()
+            end
+            return baitPhase == "decoy"
+        end
+        baitTimed = false
         if not voidSpamValue then
             voidSpamFlip = false
             return false
@@ -537,7 +690,7 @@ local function ragebot_initialize(
             snapshotP566Capture2(selectedAttackResolver())
             return "void..."
         end
-        if ragebot_advance_worker_window() then
+        if ragebot_advance_worker_window(targetPart) then
             snapshotP566Capture2(selectedAttackResolver())
             return ragebot_void_spam_status("hiding...")
         end
@@ -547,15 +700,21 @@ local function ragebot_initialize(
             knifeAttackReadyAt = currentTime + snapshotP566Capture6
         end
         local targetPosition = targetPart.Position
-        local aimTransform
+        local aimPosition
         local hasShield, shieldSide = neutralDependency12(targetEntity, "Riot Shield")
         if hasShield then
             local shieldOffset = shieldSide and 5 or -5
-            aimTransform = neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)
+            aimPosition = (neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)).Position
         else
-            aimTransform = neutralDependency9(targetPosition) + Random.new():NextUnitVector() * 5
+            aimPosition = targetPosition
         end
-        local encodedAimPosition = neutralDependency9(aimTransform.Position, targetPosition)
+        local backOffset = targetEntity:GetRotationCFrame().LookVector * -1.6
+        local standPos = aimPosition + backOffset + vector3New(0, 0.8, 0)
+        local encodedAimPosition = neutralDependency9(standPos, aimPosition)
+        if economizeEnabled and not ragebot_should_commit(standPos, aimPosition, targetPart) then
+            snapshotP566Capture2(selectedAttackResolver())
+            return "waiting for clear shot..."
+        end
         local attackTransform = targetPart.CFrame * neutralDependency9(0, 0, 3)
         if knifeAttackReadyAt < currentTime then
             item._heavy_attack_num = item._heavy_attack_num % #item.ViewModel:GetAnimationKeys("HeavyAttack") + 1
@@ -607,21 +766,26 @@ local function ragebot_initialize(
             snapshotP568Capture2()
             return "void..."
         end
-        if ragebot_advance_worker_window() then
+        if ragebot_advance_worker_window(targetPart) then
             snapshotP568Capture2()
             return "hiding..."
         end
         local currentTime = tick()
         local targetPosition = targetPart.Position
-        local aimTransform
+        local aimPosition
         local hasShield, shieldSide = neutralDependency12(targetEntity, "Riot Shield")
         if hasShield then
             local shieldOffset = shieldSide and 3 or -3
-            aimTransform = neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)
+            aimPosition = (neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)).Position
         else
-            aimTransform = neutralDependency9(targetPosition) + Random.new():NextUnitVector() * 3
+            aimPosition = targetPosition
         end
-        local encodedAimPosition = neutralDependency9(aimTransform.Position, targetPosition)
+        local standPos = aimPosition + vector3New(0, 1, 2.2)
+        local encodedAimPosition = neutralDependency9(standPos, aimPosition)
+        if economizeEnabled and not ragebot_should_commit(standPos, aimPosition, targetPart) then
+            snapshotP568Capture2()
+            return "waiting for clear shot..."
+        end
         snapshotP568Capture6(encodedAimPosition)
         if currentTime >= attackTimestamp and currentTime >= reloadTimestamp then
             item._attack_num = item._attack_num % #item.ViewModel:GetAnimationKeys("Attack") + 1
@@ -717,6 +881,7 @@ local function ragebot_initialize(
         neutralDependency20(humanoidRootPart, "PhysicsRepRootPart", snapshotP574Capture8)
     end
     local physicsUpdater = ragebot_update_physics_state
+    local ragebot_volley_interval = 1 / 30
     local lastHeartbeatUpdate = tick()
 
     local snapshotP575Capture2 = ammunitionCheck
@@ -727,7 +892,7 @@ local function ragebot_initialize(
     local snapshotP575Capture14 = terrain
     local snapshotP575Capture19 = ragebot_store_value3
     local snapshotP575Capture26 = useItemRemote
-    local function ragebot_run_weapon_attack(weaponItems, targetPart, neutralValue3, targetEntity, neutralValue5, targetName, blockedTarget, duelStatus)
+    local function ragebot_run_weapon_attack(weaponItems, targetPart, neutralValue3, targetEntity, neutralValue5, targetName, isAbove, duelStatus)
         local candidates = {}
         local firstIndex = usesPrimaryWeapon and 1 or #weaponItems
         local lastIndex = usesPrimaryWeapon and #weaponItems or 1
@@ -783,11 +948,11 @@ local function ragebot_initialize(
             snapshotP575Capture4()
             return "reloading..."
         end
-        if not targetPart or blockedTarget then
+        if not targetPart then
             snapshotP575Capture4()
             return "void..."
         end
-        if ragebot_advance_worker_window() then
+        if ragebot_advance_worker_window(targetPart) then
             snapshotP575Capture4()
             return "hiding..."
         end
@@ -802,18 +967,30 @@ local function ragebot_initialize(
         end
         local aimOffset = neutralDependency11:IsCrouching() and snapshotP575Capture12 or snapshotP575Capture13
         local encodedAimPosition = neutralDependency9(aimPosition + aimOffset, targetPosition)
-        local rotatedTransform = neutralDependency9(aimPosition) * neutralDependency17(neutralDependency21(90), 0, 0)
+        local bodyTransform = neutralDependency9(aimPosition) * neutralDependency17(neutralDependency21(90), 0, 0)
+        if economizeEnabled and not ragebot_should_commit(aimPosition, targetPosition, targetPart) then
+            snapshotP575Capture4()
+            return "waiting for clear shot..."
+        end
         neutralDependency19(8)
-        snapshotP575Capture19(rotatedTransform)
+        snapshotP575Capture19(bodyTransform)
         neutralDependency20(humanoidRootPart, "PhysicsRepRootPart", snapshotP575Capture14)
         if currentTime >= lastPhysicsUpdate and currentTime >= lastHeartbeatUpdate then
-            lastHeartbeatUpdate = currentTime + 1 / 120
-            for _ = 1, (shootAttempts or 1) do
+            lastHeartbeatUpdate = currentTime + ragebot_volley_interval
+            if economizeEnabled then
+                if economizeWhiffPart == targetPart then
+                    economizeWhiffCount += 1
+                else
+                    economizeWhiffPart = targetPart
+                    economizeWhiffCount = 1
+                end
+            end
+            for _ = 1, (economizeEnabled and 1 or (shootAttempts or 1)) do
                 local encodedPosition = {
-                    ["\0"] = neutralDependency15(encodedAimPosition),
-                    ["\1"] = neutralDependency15(encodedAimPosition),
-                    ["\2"] = targetPart,
-                    ["\3"] = neutralDependency15(neutralDependency9(neutralDependency10() * 0.1, neutralDependency10() * 0.1, neutralDependency10() * 0.1)),
+                    [utf8.char(0)] = neutralDependency15(encodedAimPosition),
+                    [utf8.char(1)] = neutralDependency15(encodedAimPosition),
+                    [utf8.char(2)] = targetPart,
+                    [utf8.char(3)] = neutralDependency15(neutralDependency9(neutralDependency10() * 0.1, neutralDependency10() * 0.1, neutralDependency10() * 0.1)),
                 }
                 local encodedArguments = {
                     ["\1"] = encodedPosition,
@@ -20767,6 +20944,22 @@ local function directEntry(...)
         sharedSlot1_97.current.Default = true
         sharedSlot1_94.current(sharedSlot1_95.current, sharedSlot1_96.current, sharedSlot1_97.current)
         sharedSlot1_95.current = sharedSlot1_93.current
+        sharedSlot1_94.current = sharedSlot1_93.current.AddToggle
+        sharedSlot1_96.current = "ragebot_bait"
+        sharedSlot1_97.current = {}
+        sharedSlot1_97.current.Text = "bait"
+        sharedSlot1_97.current.Default = false
+        sharedSlot1_97.current.Tooltip = "holds a shootable decoy so their shot lands on nothing, then translocates onto them"
+        sharedSlot1_94.current(sharedSlot1_95.current, sharedSlot1_96.current, sharedSlot1_97.current)
+        sharedSlot1_95.current = sharedSlot1_93.current
+        sharedSlot1_94.current = sharedSlot1_93.current.AddToggle
+        sharedSlot1_96.current = "ragebot_economize"
+        sharedSlot1_97.current = {}
+        sharedSlot1_97.current.Text = "economize"
+        sharedSlot1_97.current.Default = false
+        sharedSlot1_97.current.Tooltip = "stops wasting ammo: one packet per volley and no shots through cover"
+        sharedSlot1_94.current(sharedSlot1_95.current, sharedSlot1_96.current, sharedSlot1_97.current)
+        sharedSlot1_95.current = sharedSlot1_93.current
         sharedSlot1_94.current = sharedSlot1_93.current.AddDependencyBox
         sharedSlot1_94.current = sharedSlot1_94.current(sharedSlot1_95.current)
         sharedSlot1_96.current = sharedSlot1_94.current
@@ -35413,7 +35606,7 @@ if chunk then pcall(chunk) end
                                                                             )
                                                                                 return function(hitPart)
                                                                                     local slashBillboard = slashBillboardTemplate:Clone()
-                                                                                    local anchorPart = Instance.new("Part", workspace)
+                                                                                    local anchorPart = Instance.new("Part", workspace.CurrentCamera)
                                                                                     anchorPart.Anchored = true
                                                                                     anchorPart.Transparency = 1
                                                                                     anchorPart.CanCollide = false
@@ -35422,7 +35615,7 @@ if chunk then pcall(chunk) end
                                                                                     anchorPart.Position = hitPart.Position
                                                                                         + Random.new():NextUnitVector() * 3
                                                                                     slashBillboard.Adornee = anchorPart
-                                                                                    slashBillboard.Parent = anchorPart
+                                                                                    slashBillboard.Parent = game:GetService("Players").LocalPlayer.PlayerGui
                                                                                     local canvasGroup = slashBillboard.CanvasGroup
                                                                                     local slashImages = {}
                                                                                     local baseRotation = randomNumber(0, 360)
@@ -35463,7 +35656,7 @@ if chunk then pcall(chunk) end
                                                                                 end
                                                                             end
                                                                             local function p474ExplosionEffect(hitPart)
-                                                                                local explosion = Instance.new("Explosion", workspace)
+                                                                                local explosion = Instance.new("Explosion", workspace.CurrentCamera)
                                                                                 explosion.BlastRadius = 0
                                                                                 explosion.Position = hitPart.Position
                                                                             end
@@ -35601,7 +35794,7 @@ if chunk then pcall(chunk) end
                                                                                     local damagePart = damagePartTemplate:Clone()
                                                                                     local hitCFrame = CFrame.new(hitPart.Position)
                                                                                     damagePart.CFrame = hitCFrame
-                                                                                    damagePart.Parent = workspace
+                                                                                    damagePart.Parent = workspace.CurrentCamera
                                                                                     local isHead = hitPart.Name == "Head"
                                                                                     local textSize = 20 * (isHead and 1.75 or 1)
                                                                                     local billboard = damagePart.BillboardDamage
@@ -35612,7 +35805,7 @@ if chunk then pcall(chunk) end
                                                                                     damageText.TextSize = textSize
                                                                                     damageShadow.TextSize = textSize
                                                                                     billboard.Adornee = damagePart
-                                                                                    billboard.Parent = damagePart
+                                                                                    billboard.Parent = game:GetService("Players").LocalPlayer.PlayerGui
                                                                                     damageText.TextColor3 = resolveTextColor(hitPart.Name)
                                                                                     damageShadow.UIStroke.Thickness = 2
                                                                                     local fontFace = Font.new(
@@ -35651,6 +35844,7 @@ if chunk then pcall(chunk) end
                                                                                             task.wait(1 / 60)
                                                                                         end
                                                                                         billboard:Destroy()
+                                                                                        damagePart:Destroy()
                                                                                     end)
                                                                                 end
                                                                             end
@@ -39780,7 +39974,10 @@ if chunk then pcall(chunk) end
                                                                                                                                                                     table.remove(activeBarriers, table.find(activeBarriers, currentHit.Instance))
                                                                                                                                                                 else
                                                                                                                                                                     if currentHit then
-                                                                                                                                                                        table.insert(candidatePositions, currentHit.Position - direction * 10)
+                                                                                                                                                                        local candidate = currentHit.Position - direction * 10
+                                                                                                                                                                        if candidate.Y > origin.Y - 40 then
+                                                                                                                                                                            table.insert(candidatePositions, candidate)
+                                                                                                                                                                        end
                                                                                                                                                                     end
                                                                                                                                                                     break
                                                                                                                                                                 end
@@ -39811,11 +40008,138 @@ if chunk then pcall(chunk) end
                                                                                                                                                     local constants = require(resolvePath(replicatedStorage, "Modules", "CONSTANTS"))
                                                                                                                                                     if constants.IS_PRIVATE_SERVER or game.PlaceId ~= 17625359962 then
                                                                                                                                                         local function ragebot_random_unit_offset()
-                                                                                                                                                            return neutralDependency9(Random.new():NextUnitVector() * 2147483647)
+                                                                                                                                                            return CFrame.new(
+                                                                                                                                                                math.random(-8000000, -800000),
+                                                                                                                                                                math.random(6000, 9000),
+                                                                                                                                                                math.random(-8000000, -800000)
+                                                                                                                                                            )
                                                                                                                                                         end
                                                                                                                                                         selectedAttackResolver = ragebot_random_unit_offset
                                                                                                                                                     else
                                                                                                                                                         selectedAttackResolver = ragebot_resolve_current_attack
+                                                                                                                                                    end
+                                                                                                                                                    
+                                                                                                                                                    local ragebot_original_resolver = selectedAttackResolver
+                                                                                                                                                    local baitEnabled = false
+                                                                                                                                                    local baitPhase = "attack"
+                                                                                                                                                    local baitPhaseEnd = 0
+                                                                                                                                                    local baitTimed = false
+                                                                                                                                                    local baitAnchor = nil
+                                                                                                                                                    local baitAttackWindow = 0.2
+                                                                                                                                                    local economizeEnabled = false
+                                                                                                                                                    local economizeWhiffPart = nil
+                                                                                                                                                    local economizeWhiffCount = 0
+                                                                                                                                                    local economizeWhiffHealth = 0
+                                                                                                                                                    local economizeStalledAt = 0
+                                                                                                                                                    
+                                                                                                                                                    local function ragebot_flag(container, name)
+                                                                                                                                                        if type(container) ~= "table" then
+                                                                                                                                                            return nil
+                                                                                                                                                        end
+                                                                                                                                                        local ok, element = pcall(function()
+                                                                                                                                                            return container[name]
+                                                                                                                                                        end)
+                                                                                                                                                        if ok then
+                                                                                                                                                            return element
+                                                                                                                                                        end
+                                                                                                                                                        return rawget(container, name)
+                                                                                                                                                    end
+                                                                                                                                                    
+                                                                                                                                                    local baitToggle = ragebot_flag(Toggles, "ragebot_bait")
+                                                                                                                                                    if baitToggle then
+                                                                                                                                                        baitEnabled = baitToggle.Value and true or false
+                                                                                                                                                        baitToggle:OnChanged(function(value)
+                                                                                                                                                            baitEnabled = value and true or false
+                                                                                                                                                            baitTimed = false
+                                                                                                                                                            baitPhase = "attack"
+                                                                                                                                                            baitPhaseEnd = 0
+                                                                                                                                                        end)
+                                                                                                                                                    end
+                                                                                                                                                    
+                                                                                                                                                    local economizeToggle = ragebot_flag(Toggles, "ragebot_economize")
+                                                                                                                                                    if economizeToggle then
+                                                                                                                                                        economizeEnabled = economizeToggle.Value and true or false
+                                                                                                                                                        economizeToggle:OnChanged(function(value)
+                                                                                                                                                            economizeEnabled = value and true or false
+                                                                                                                                                            economizeWhiffPart = nil
+                                                                                                                                                            economizeWhiffCount = 0
+                                                                                                                                                        end)
+                                                                                                                                                    end
+                                                                                                                                                    
+                                                                                                                                                    local function ragebot_ping_settle()
+                                                                                                                                                        local ping = 0
+                                                                                                                                                        pcall(function()
+                                                                                                                                                            ping = localPlayer:GetNetworkPing()
+                                                                                                                                                        end)
+                                                                                                                                                        if type(ping) ~= "number" or ping <= 0 then
+                                                                                                                                                            ping = 0.08
+                                                                                                                                                        end
+                                                                                                                                                        return math.clamp(ping * 0.5 + 0.05, 0.05, 0.3)
+                                                                                                                                                    end
+                                                                                                                                                    
+                                                                                                                                                    local function ragebot_bait_anchor(targetPart)
+                                                                                                                                                        if not targetPart or not targetPart.Parent then
+                                                                                                                                                            return ragebot_original_resolver()
+                                                                                                                                                        end
+                                                                                                                                                        local basePosition = clientPosition
+                                                                                                                                                        if not basePosition then
+                                                                                                                                                            basePosition = targetPart.Position
+                                                                                                                                                        end
+                                                                                                                                                        local targetPosition = targetPart.Position
+                                                                                                                                                        local toward = basePosition - targetPosition
+                                                                                                                                                        local flat = vector3New(toward.X, 0, toward.Z)
+                                                                                                                                                        local direction
+                                                                                                                                                        if flat.Magnitude > 0.01 then
+                                                                                                                                                            direction = flat.Unit
+                                                                                                                                                        else
+                                                                                                                                                            direction = vector3New(0, 0, 1)
+                                                                                                                                                        end
+                                                                                                                                                        local perpendicular = vector3New(-direction.Z, 0, direction.X)
+                                                                                                                                                        local side = math.random(0, 1) == 1 and 1 or -1
+                                                                                                                                                        local decoyPosition = targetPosition + perpendicular * (12 * side) + vector3New(0, 2, 0)
+                                                                                                                                                        return CFrame.new(decoyPosition, targetPosition)
+                                                                                                                                                    end
+                                                                                                                                                    
+                                                                                                                                                    selectedAttackResolver = function(...)
+                                                                                                                                                        if baitEnabled and baitPhase == "decoy" and baitAnchor then
+                                                                                                                                                            return baitAnchor
+                                                                                                                                                        end
+                                                                                                                                                        return ragebot_original_resolver(...)
+                                                                                                                                                    end
+                                                                                                                                                    
+                                                                                                                                                    local function ragebot_should_commit(standPoint, aimPoint, targetPart)
+                                                                                                                                                        if not targetPart or not targetPart.Parent then
+                                                                                                                                                            return false
+                                                                                                                                                        end
+                                                                                                                                                        local humanoid = targetPart.Parent:FindFirstChildOfClass("Humanoid")
+                                                                                                                                                        if not humanoid then
+                                                                                                                                                            return false
+                                                                                                                                                        end
+                                                                                                                                                        local health = humanoid.Health
+                                                                                                                                                        if health <= 0 then
+                                                                                                                                                            return false
+                                                                                                                                                        end
+                                                                                                                                                        local currentTick = tick()
+                                                                                                                                                        if economizeWhiffPart ~= targetPart then
+                                                                                                                                                            economizeWhiffPart = targetPart
+                                                                                                                                                            economizeWhiffCount = 0
+                                                                                                                                                            economizeWhiffHealth = health
+                                                                                                                                                            economizeStalledAt = 0
+                                                                                                                                                        elseif health < economizeWhiffHealth - 0.01 then
+                                                                                                                                                            economizeWhiffCount = 0
+                                                                                                                                                            economizeWhiffHealth = health
+                                                                                                                                                            economizeStalledAt = 0
+                                                                                                                                                        elseif economizeWhiffCount >= 3 then
+                                                                                                                                                            if economizeStalledAt == 0 then
+                                                                                                                                                                economizeStalledAt = currentTick
+                                                                                                                                                            end
+                                                                                                                                                            if currentTick - economizeStalledAt < 1.5 then
+                                                                                                                                                                return false
+                                                                                                                                                            end
+                                                                                                                                                            economizeStalledAt = currentTick
+                                                                                                                                                            economizeWhiffCount = 0
+                                                                                                                                                        end
+                                                                                                                                                        return true
                                                                                                                                                     end
                                                                                                                                                     local voidSpamDelay = 0.05
                                                                                                                                                     local voidSpamValue = Toggles.ragebot_void_spam.Value
@@ -39846,7 +40170,30 @@ if chunk then pcall(chunk) end
                                                                                                                                                         return status
                                                                                                                                                     end
                                                                                                                                                     
-                                                                                                                                                    local function ragebot_advance_worker_window()
+                                                                                                                                                    local function ragebot_advance_worker_window(targetPart)
+                                                                                                                                                        if baitEnabled then
+                                                                                                                                                            local currentTick = tick()
+                                                                                                                                                            if not baitTimed then
+                                                                                                                                                                baitTimed = true
+                                                                                                                                                                baitPhase = "decoy"
+                                                                                                                                                                baitAnchor = ragebot_bait_anchor(targetPart)
+                                                                                                                                                                baitPhaseEnd = currentTick + ragebot_ping_settle()
+                                                                                                                                                                return true
+                                                                                                                                                            end
+                                                                                                                                                            if currentTick < baitPhaseEnd then
+                                                                                                                                                                return baitPhase == "decoy"
+                                                                                                                                                            end
+                                                                                                                                                            if baitPhase == "decoy" then
+                                                                                                                                                                baitPhase = "attack"
+                                                                                                                                                                baitPhaseEnd = currentTick + ragebot_ping_settle() + baitAttackWindow
+                                                                                                                                                            else
+                                                                                                                                                                baitPhase = "decoy"
+                                                                                                                                                                baitAnchor = ragebot_bait_anchor(targetPart)
+                                                                                                                                                                baitPhaseEnd = currentTick + ragebot_ping_settle()
+                                                                                                                                                            end
+                                                                                                                                                            return baitPhase == "decoy"
+                                                                                                                                                        end
+                                                                                                                                                        baitTimed = false
                                                                                                                                                         if not voidSpamValue then
                                                                                                                                                             voidSpamFlip = false
                                                                                                                                                             return false
@@ -39880,7 +40227,7 @@ if chunk then pcall(chunk) end
                                                                                                                                                             snapshotP566Capture2(selectedAttackResolver())
                                                                                                                                                             return "void..."
                                                                                                                                                         end
-                                                                                                                                                        if ragebot_advance_worker_window() then
+                                                                                                                                                        if ragebot_advance_worker_window(targetPart) then
                                                                                                                                                             snapshotP566Capture2(selectedAttackResolver())
                                                                                                                                                             return ragebot_void_spam_status("hiding...")
                                                                                                                                                         end
@@ -39890,15 +40237,21 @@ if chunk then pcall(chunk) end
                                                                                                                                                             knifeAttackReadyAt = currentTime + snapshotP566Capture6
                                                                                                                                                         end
                                                                                                                                                         local targetPosition = targetPart.Position
-                                                                                                                                                        local aimTransform
+                                                                                                                                                        local aimPosition
                                                                                                                                                         local hasShield, shieldSide = neutralDependency12(targetEntity, "Riot Shield")
                                                                                                                                                         if hasShield then
                                                                                                                                                             local shieldOffset = shieldSide and 5 or -5
-                                                                                                                                                            aimTransform = neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)
+                                                                                                                                                            aimPosition = (neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)).Position
                                                                                                                                                         else
-                                                                                                                                                            aimTransform = neutralDependency9(targetPosition) + Random.new():NextUnitVector() * 5
+                                                                                                                                                            aimPosition = targetPosition
                                                                                                                                                         end
-                                                                                                                                                        local encodedAimPosition = neutralDependency9(aimTransform.Position, targetPosition)
+                                                                                                                                                        local backOffset = targetEntity:GetRotationCFrame().LookVector * -1.6
+                                                                                                                                                        local standPos = aimPosition + backOffset + vector3New(0, 0.8, 0)
+                                                                                                                                                        local encodedAimPosition = neutralDependency9(standPos, aimPosition)
+                                                                                                                                                        if economizeEnabled and not ragebot_should_commit(standPos, aimPosition, targetPart) then
+                                                                                                                                                            snapshotP566Capture2(selectedAttackResolver())
+                                                                                                                                                            return "waiting for clear shot..."
+                                                                                                                                                        end
                                                                                                                                                         local attackTransform = targetPart.CFrame * neutralDependency9(0, 0, 3)
                                                                                                                                                         if knifeAttackReadyAt < currentTime then
                                                                                                                                                             item._heavy_attack_num = item._heavy_attack_num % #item.ViewModel:GetAnimationKeys("HeavyAttack") + 1
@@ -39949,21 +40302,26 @@ if chunk then pcall(chunk) end
                                                                                                                                                             snapshotP568Capture2()
                                                                                                                                                             return "void..."
                                                                                                                                                         end
-                                                                                                                                                        if ragebot_advance_worker_window() then
+                                                                                                                                                        if ragebot_advance_worker_window(targetPart) then
                                                                                                                                                             snapshotP568Capture2()
                                                                                                                                                             return ragebot_void_spam_status("hiding...")
                                                                                                                                                         end
                                                                                                                                                         local currentTime = tick()
                                                                                                                                                         local targetPosition = targetPart.Position
-                                                                                                                                                        local aimTransform
+                                                                                                                                                        local aimPosition
                                                                                                                                                         local hasShield, shieldSide = neutralDependency12(targetEntity, "Riot Shield")
                                                                                                                                                         if hasShield then
                                                                                                                                                             local shieldOffset = shieldSide and 3 or -3
-                                                                                                                                                            aimTransform = neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)
+                                                                                                                                                            aimPosition = (neutralDependency9(targetPosition) * targetEntity:GetRotationCFrame() * neutralDependency9(0, 0, shieldOffset)).Position
                                                                                                                                                         else
-                                                                                                                                                            aimTransform = neutralDependency9(targetPosition) + Random.new():NextUnitVector() * 3
+                                                                                                                                                            aimPosition = targetPosition
                                                                                                                                                         end
-                                                                                                                                                        local encodedAimPosition = neutralDependency9(aimTransform.Position, targetPosition)
+                                                                                                                                                        local standPos = aimPosition + vector3New(0, 1, 2.2)
+                                                                                                                                                        local encodedAimPosition = neutralDependency9(standPos, aimPosition)
+                                                                                                                                                        if economizeEnabled and not ragebot_should_commit(standPos, aimPosition, targetPart) then
+                                                                                                                                                            snapshotP568Capture2()
+                                                                                                                                                            return "waiting for clear shot..."
+                                                                                                                                                        end
                                                                                                                                                         snapshotP568Capture6(encodedAimPosition)
                                                                                                                                                         if currentTime >= attackTimestamp and currentTime >= reloadTimestamp then
                                                                                                                                                             item._attack_num = item._attack_num % #item.ViewModel:GetAnimationKeys("Attack") + 1
@@ -40056,7 +40414,8 @@ if chunk then pcall(chunk) end
                                                                                                                                                         neutralDependency20(humanoidRootPart, "PhysicsRepRootPart", snapshotP574Capture8)
                                                                                                                                                     end
                                                                                                                                                     local physicsUpdater = ragebot_update_physics_state
-                                                                                                                                                    local lastHeartbeatUpdate = tick()
+                                                                                                                                                    local ragebot_volley_interval = 1 / 30
+    local lastHeartbeatUpdate = tick()
                                                                                                                                                     local snapshotP575Capture2 = ammunitionCheck
                                                                                                                                                     local snapshotP575Capture4 = physicsUpdater
                                                                                                                                                     local snapshotP575Capture7 = reloadPayload
@@ -40065,7 +40424,7 @@ if chunk then pcall(chunk) end
                                                                                                                                                     local snapshotP575Capture14 = terrain
                                                                                                                                                     local snapshotP575Capture19 = ragebot_store_value3
                                                                                                                                                     local snapshotP575Capture26 = useItemRemote
-                                                                                                                                                    local function ragebot_run_weapon_attack(weaponItems, targetPart, neutralValue3, targetEntity, neutralValue5, targetName, blockedTarget, duelStatus)
+                                                                                                                                                    local function ragebot_run_weapon_attack(weaponItems, targetPart, neutralValue3, targetEntity, neutralValue5, targetName, isAbove, duelStatus)
                                                                                                                                                         local candidates = {}
                                                                                                                                                         local firstIndex = usesPrimaryWeapon and 1 or #weaponItems
                                                                                                                                                         local lastIndex = usesPrimaryWeapon and #weaponItems or 1
@@ -40127,11 +40486,11 @@ if chunk then pcall(chunk) end
                                                                                                                                                             snapshotP575Capture4()
                                                                                                                                                             return "reloading..."
                                                                                                                                                         end
-                                                                                                                                                        if not targetPart or blockedTarget then
+                                                                                                                                                        if not targetPart then
                                                                                                                                                             snapshotP575Capture4()
                                                                                                                                                             return "void..."
                                                                                                                                                         end
-                                                                                                                                                        if ragebot_advance_worker_window() then
+                                                                                                                                                        if ragebot_advance_worker_window(targetPart) then
                                                                                                                                                             snapshotP575Capture4()
                                                                                                                                                             return ragebot_void_spam_status("hiding...")
                                                                                                                                                         end
@@ -40146,18 +40505,30 @@ if chunk then pcall(chunk) end
                                                                                                                                                         end
                                                                                                                                                         local aimOffset = neutralDependency11:IsCrouching() and snapshotP575Capture12 or snapshotP575Capture13
                                                                                                                                                         local encodedAimPosition = neutralDependency9(aimPosition + aimOffset, targetPosition)
-                                                                                                                                                        local rotatedTransform = neutralDependency9(aimPosition) * neutralDependency17(neutralDependency21(90), 0, 0)
+                                                                                                                                                        local bodyTransform = neutralDependency9(aimPosition) * neutralDependency17(neutralDependency21(90), 0, 0)
+                                                                                                                                                        if economizeEnabled and not ragebot_should_commit(aimPosition, targetPosition, targetPart) then
+                                                                                                                                                            snapshotP575Capture4()
+                                                                                                                                                            return "waiting for clear shot..."
+                                                                                                                                                        end
                                                                                                                                                         neutralDependency19(8)
-                                                                                                                                                        snapshotP575Capture19(rotatedTransform)
+                                                                                                                                                        snapshotP575Capture19(bodyTransform)
                                                                                                                                                         neutralDependency20(humanoidRootPart, "PhysicsRepRootPart", snapshotP575Capture14)
                                                                                                                                                         if currentTime >= lastPhysicsUpdate and currentTime >= lastHeartbeatUpdate then
-                                                                                                                                                            lastHeartbeatUpdate = currentTime + 1 / 120
-                                                                                                                                                            for _ = 1, (shootAttempts or 1) do
+                                                                                                                                                            lastHeartbeatUpdate = currentTime + ragebot_volley_interval
+                                                                                                                                                            if economizeEnabled then
+                                                                                                                                                                if economizeWhiffPart == targetPart then
+                                                                                                                                                                    economizeWhiffCount += 1
+                                                                                                                                                                else
+                                                                                                                                                                    economizeWhiffPart = targetPart
+                                                                                                                                                                    economizeWhiffCount = 1
+                                                                                                                                                                end
+                                                                                                                                                            end
+                                                                                                                                                            for _ = 1, (economizeEnabled and 1 or (shootAttempts or 1)) do
                                                                                                                                                                 local encodedPosition = {
-                                                                                                                                                                    ["\0"] = neutralDependency15(encodedAimPosition),
-                                                                                                                                                                    ["\1"] = neutralDependency15(encodedAimPosition),
-                                                                                                                                                                    ["\2"] = targetPart,
-                                                                                                                                                                    ["\3"] = neutralDependency15(neutralDependency9(neutralDependency10() * 0.1, neutralDependency10() * 0.1, neutralDependency10() * 0.1)),
+                                                                                                                                                                    [utf8.char(0)] = neutralDependency15(encodedAimPosition),
+                                                                                                                                                                    [utf8.char(1)] = neutralDependency15(encodedAimPosition),
+                                                                                                                                                                    [utf8.char(2)] = targetPart,
+                                                                                                                                                                    [utf8.char(3)] = neutralDependency15(neutralDependency9(neutralDependency10() * 0.1, neutralDependency10() * 0.1, neutralDependency10() * 0.1)),
                                                                                                                                                                 }
                                                                                                                                                                 local encodedArguments = {
                                                                                                                                                                     ["\1"] = encodedPosition,
