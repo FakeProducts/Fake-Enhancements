@@ -25163,7 +25163,20 @@ local function directEntry(...)
 
                 local active = itemToggle("item_anim_enabled") or itemToggle("item_effects_enabled")
                 local bundle = getgenv().__fe_item_ghost
-                local parts = weapon and itemGunParts(weapon) or {}
+                local parts = itemState.emptyParts
+                if not parts then
+                    parts = {}
+                    itemState.emptyParts = parts
+                end
+                if weapon then
+                    local childCount = #weapon:GetChildren()
+                    if itemState.partsWeapon ~= weapon or itemState.partsChildCount ~= childCount then
+                        itemState.partsWeapon = weapon
+                        itemState.partsChildCount = childCount
+                        itemState.parts = itemGunParts(weapon)
+                    end
+                    parts = itemState.parts or parts
+                end
                 local hasGun = #parts > 0
                 local ghosted = false
                 if not hasGun and active and bundle and #bundle.parts > 0 then
@@ -25185,7 +25198,11 @@ local function directEntry(...)
                 if bundle and hasGun and bundle.container.Parent then
                     bundle.container.Parent = nil
                 end
-                local snapshots = {}
+                local snapshots = itemState.snapshots
+                if not snapshots then
+                    snapshots = {}
+                    itemState.snapshots = snapshots
+                end
                 local center
                 local halfHeight, halfDepth, width
                 local forward
@@ -25265,11 +25282,19 @@ local function directEntry(...)
                     end
                     itemState.trailPartA.CFrame = CFrame.new(movedCenter + forward * (halfDepth + 0.2))
                     itemState.trailPartB.CFrame = CFrame.new(movedCenter - forward * (halfDepth + 0.2))
-                    itemState.trail.Color = ColorSequence.new(itemColor("item_trail_color1", Color3.new(0.75, 0.45, 1)), itemColor("item_trail_color2", Color3.new(1, 1, 1)))
-                    itemState.trail.WidthScale = NumberSequence.new({
-                        NumberSequenceKeypoint.new(0, itemNumber("item_trail_width", 100) / 100),
-                        NumberSequenceKeypoint.new(1, 0),
-                    })
+                    local trailColor1 = itemColor("item_trail_color1", Color3.new(0.75, 0.45, 1))
+                    local trailColor2 = itemColor("item_trail_color2", Color3.new(1, 1, 1))
+                    local trailWidth = itemNumber("item_trail_width", 100)
+                    if itemState.trailColor1 ~= trailColor1 or itemState.trailColor2 ~= trailColor2 or itemState.trailWidth ~= trailWidth then
+                        itemState.trailColor1 = trailColor1
+                        itemState.trailColor2 = trailColor2
+                        itemState.trailWidth = trailWidth
+                        itemState.trail.Color = ColorSequence.new(trailColor1, trailColor2)
+                        itemState.trail.WidthScale = NumberSequence.new({
+                            NumberSequenceKeypoint.new(0, trailWidth / 100),
+                            NumberSequenceKeypoint.new(1, 0),
+                        })
+                    end
                 elseif itemState.trail then
                     for _, key in ipairs({ "trailPartA", "trailPartB" }) do
                         local piece = itemState[key]
@@ -27191,6 +27216,23 @@ if chunk then pcall(chunk) end
                 getgenv().__fe_fighter_controller = loaded
                 return loaded
             end
+            if not getgenv().__fe_nametag_guarded then
+                local nametagOk, nametagModule = pcall(require, spoofPlayer.PlayerScripts.Modules.Nametag)
+                if nametagOk and type(nametagModule) == "table" and type(nametagModule.Destroy) == "function" then
+                    getgenv().__fe_nametag_guarded = true
+                    local nametagDestroyOriginal = nametagModule.Destroy
+                    nametagModule.Destroy = function(self, ...)
+                        local board = self.BillboardGui
+                        if not board or not board:FindFirstChild("Elements") then
+                            if board then
+                                board:Destroy()
+                            end
+                            return
+                        end
+                        return nametagDestroyOriginal(self, ...)
+                    end
+                end
+            end
             local function spoofRefreshUi()
                 local controller = spoofController()
                 local map = controller and controller._player_to_fighter
@@ -27198,7 +27240,8 @@ if chunk then pcall(chunk) end
                     for _, fighter in pairs(map) do
                         local entity = type(fighter) == "table" and fighter.Entity
                         local nametag = entity and entity.CustomNametag
-                        if nametag and type(nametag._Refresh) == "function" then
+                        local nameboard = nametag and nametag.BillboardGui
+                        if nameboard and nameboard.Parent and nameboard:FindFirstChild("Elements") and type(nametag._Refresh) == "function" then
                             pcall(nametag._Refresh, nametag)
                         end
                     end
