@@ -1,5 +1,4 @@
 -- Hello from milkyboy
-
 if not game:IsLoaded() then
     game.Loaded:Wait();
 end;
@@ -26,6 +25,183 @@ do
 end;
 
 
+
+do
+local services = setmetatable({}, {
+    __index = function(self, name)
+        local service = game:GetService(name);
+        local resolved = cloneref and cloneref(service) or service;
+        rawset(self, name, resolved);
+        return resolved;
+    end;
+});
+
+local configuration = {
+    ['block_reports'] = true;
+    ['bypass_enabled'] = true; -- DO not disable
+};
+
+local variables = {
+    ['report'] = nil;
+    ['original'] = nil;
+    ['installed'] = false;
+    ['running'] = false;
+    ['blocked_reports'] = 0;
+};
+
+funcs = {};
+
+funcs.shape = {};
+
+funcs.shape.resolve_report = function()
+    local replicated = services.ReplicatedStorage;
+    if replicated == nil then
+        return nil;
+    end;
+    local remotes = replicated:FindFirstChild('Remotes');
+    if remotes == nil then
+        return nil;
+    end;
+    local pipeline = remotes:FindFirstChild('AnalyticsPipeline');
+    if pipeline == nil then
+        return nil;
+    end;
+    return pipeline:FindFirstChild('RemoteEvent');
+end;
+
+funcs.shape.is_report = function(...)
+    if select('#', ...) < 2 then
+        return false;
+    end;
+
+    local status = select(1, ...);
+    if type(status) ~= 'table' or next(status) == nil then
+        return false;
+    end;
+
+    local identity = select(3, ...);
+    if type(identity) == 'table' and type(identity[1]) == 'string' and type(identity[2]) == 'number' then
+        if string.find(identity[1], ':', 1, true) ~= nil then
+            return true;
+        end;
+    end;
+
+    for _, value in pairs(status) do
+        if typeof(value) == 'string' and string.len(value) == 64 and string.find(value, '^%x+$') ~= nil then
+            return true;
+        end;
+    end;
+
+    return false;
+end;
+
+funcs.gate = {};
+
+funcs.gate.route = function(self, ...)
+    local report = variables['report'];
+    if report == nil then
+        report = funcs.shape.resolve_report();
+        variables['report'] = report;
+    end;
+    if self ~= report then
+        return false;
+    end;
+    if not configuration['block_reports'] then
+        return false;
+    end;
+    if not funcs.shape.is_report(...) then
+        return false;
+    end;
+    variables['blocked_reports'] += 1;
+    return true;
+end;
+
+funcs.hook = {};
+
+funcs.hook.install = function()
+    if not configuration['bypass_enabled'] then
+        return false;
+    end;
+    local metatable = getrawmetatable(game);
+    if metatable == nil then
+        return false;
+    end;
+    local original = rawget(metatable, '__namecall');
+    if type(original) ~= 'function' then
+        return false;
+    end;
+
+    variables['original'] = original;
+    variables['report'] = funcs.shape.resolve_report();
+
+    local function namecall(self, ...)
+        if getnamecallmethod() == 'FireServer' then
+            if funcs.gate.route(self, ...) then
+                return;
+            end;
+        end;
+        return original(self, ...);
+    end;
+
+    setreadonly(metatable, false);
+    rawset(metatable, '__namecall', namecall);
+    setreadonly(metatable, true);
+    variables['installed'] = true;
+    return true;
+end;
+
+funcs.hook.restore = function()
+    if not variables['installed'] then
+        return;
+    end;
+    local metatable = getrawmetatable(game);
+    setreadonly(metatable, false);
+    rawset(metatable, '__namecall', variables['original']);
+    setreadonly(metatable, true);
+    variables['installed'] = false;
+end;
+
+funcs.module = {};
+
+funcs.module.status = function()
+    return {
+        ['installed'] = variables['installed'];
+        ['report_remote'] = variables['report'] ~= nil;
+        ['blocked_reports'] = variables['blocked_reports'];
+    };
+end;
+
+funcs.module.start = function()
+    if variables['running'] then
+        return false;
+    end;
+    if variables['report'] == nil then
+        variables['report'] = funcs.shape.resolve_report();
+    end;
+    funcs.hook.install();
+    variables['running'] = true;
+    return true;
+end;
+
+funcs.module.stop = function()
+    variables['running'] = false;
+    funcs.hook.restore();
+end;
+
+local previous = rawget(getgenv(), '__sentinel');
+if type(previous) == 'table' and type(previous.stop) == 'function' then
+    pcall(previous.stop);
+end;
+
+rawset(getgenv(), '__sentinel', {
+    ['start'] = funcs.module.start;
+    ['stop'] = funcs.module.stop;
+    ['status'] = funcs.module.status;
+});
+
+funcs.module.start();
+
+end
 
 local existingBase64Decode = base64_decode
 
@@ -6594,7 +6770,7 @@ local function directEntry(...)
             sharedSlot1_38.current = (function(capturedCell1, capturedCell2, capturedCell3, capturedCell4, capturedCell5, capturedCell6, capturedCell7, capturedCell8, capturedCell9)
                 return function()
                     if capturedCell1.current(1386) ~= 4293 then
-                        while true do end
+                        
                     else
                         local textService = cloneref(game:GetService('TextService'))
                         local drawingApi = {
@@ -6640,7 +6816,7 @@ local function directEntry(...)
                             end
                             if protectInstance then
                                 if 15746 ~= capturedCell1.current(3592) then
-                                    while true do end
+                                    
                                 else
                                     protectInstance(instance)
                                 end
@@ -6681,7 +6857,7 @@ local function directEntry(...)
                                 lineFrame.Size = udim2FromOffset(delta.Magnitude, thickness)
                             end
                             if capturedCell7.current + 8181 ~= 17576 then
-                                while true do end
+                                
                             end
                             local nextDrawingId = 0
                             local drawingObjects = {}
@@ -6689,16 +6865,16 @@ local function directEntry(...)
                             do
                                 if capturedCell5.current - 610 ~= 354 then
                                     if (capturedCell1.current(5140) <= 21280) and (21280 >= capturedCell1.current(5140)) then
-                                        while true do end
+                                        
                                     else
-                                        while true do end
+                                        
                                     end
                                 end
                                 local lineClass = {}
                                 function lineClass.new()
                                     nextDrawingId = nextDrawingId + 1
                                     if capturedCell7.current + 3788 ~= 13183 then
-                                        while true do end
+                                        
                                     end
                                     local objectId = nextDrawingId
                                     local lineObject = setMetatable({
@@ -6821,7 +6997,7 @@ local function directEntry(...)
                                         drawingObjects[objectId] = circleObject
                                         return circleObject
                                     else
-                                        while true do end
+                                        
                                     end
                                 end
                                 function circleClass:__index(propertyName)
@@ -6844,13 +7020,13 @@ local function directEntry(...)
                                                     self._frame.BackgroundColor3 = newValue
                                                     self._frame._stroke.Color = newValue
                                                 else
-                                                    while true do end
+                                                    
                                                 end
                                             elseif propertyName == 'Filled' then
                                                 if (738 <= capturedCell3.current(6578)) and (capturedCell3.current(6578) >= 738) then
                                                     self._frame.BackgroundTransparency = newValue and 1 - properties.Transparency or 1
                                                 else
-                                                    while true do end
+                                                    
                                                 end
                                             elseif propertyName == 'Position' then
                                                 self._frame.Position = udim2FromOffset(newValue.X, newValue.Y)
@@ -6870,7 +7046,7 @@ local function directEntry(...)
                                                 self._frame.ZIndex = newValue
                                             end
                                         else
-                                            while true do end
+                                            
                                         end
                                     end
                                 end
@@ -6891,7 +7067,7 @@ local function directEntry(...)
                                         local innerDiameter = (properties.Radius * 2) - (properties.Thickness * 2)
                                         self._frame.Size = udim2FromOffset(innerDiameter, innerDiameter)
                                     else
-                                        while true do end
+                                        
                                     end
                                 end
                                 circleClass.Remove = circleClass.Destroy
@@ -6959,7 +7135,7 @@ local function directEntry(...)
                                         local propertyValue = self._properties[propertyName]
                                         if propertyValue ~= nil then
                                             if capturedCell3.current(7282) ~= 810 then
-                                                while true do end
+                                                
                                             else
                                                 return propertyValue
                                             end
@@ -6987,7 +7163,7 @@ local function directEntry(...)
                                                         self._frame.TextSize = fontId
                                                         self:_updateTextBounds()
                                                     else
-                                                        while true do end
+                                                        
                                                     end
                                                 elseif newValue == 'Visible' then
                                                     self._frame.Visible = fontId
@@ -7010,13 +7186,13 @@ local function directEntry(...)
                                                         self._frame.FontFace = fontId
                                                         self:_updateTextBounds()
                                                     else
-                                                        while true do end
+                                                        
                                                     end
                                                 elseif (newValue == 'RichText') then
                                                     self._frame.RichText = fontId
                                                 end
                                             else
-                                                while true do end
+                                                
                                             end
                                         end
                                     end
@@ -7043,7 +7219,7 @@ local function directEntry(...)
                                     textClass.Remove = textClass.Destroy
                                     drawingClassByName.Text = textClass
                                 else
-                                    while true do end
+                                    
                                 end
                             end
                             do
@@ -7108,7 +7284,7 @@ local function directEntry(...)
                                             self._frame._stroke.Color = newValue
                                         elseif propertyName == 'Filled' then
                                             if -1118 == capturedCell3.current(5065) then
-                                                while true do end
+                                                
                                             else
                                                 self._frame.BackgroundTransparency = newValue and 1 - properties.Transparency or 1
                                             end
@@ -7119,7 +7295,7 @@ local function directEntry(...)
                                             self._frame._stroke.Transparency = 1 - newValue
                                             if properties.Filled then
                                                 if capturedCell1.current(7134) ~= 26717 then
-                                                    while true do end
+                                                    
                                                 else
                                                     self._frame.BackgroundTransparency = 1 - newValue
                                                 end
@@ -7203,12 +7379,12 @@ local function directEntry(...)
                                         end
                                         return imageClass[propertyName]
                                     else
-                                        while true do end
+                                        
                                     end
                                 end
                                 function imageClass:__newindex(propertyName, newValue)
                                     if capturedCell3.current(2673) == 3516 then
-                                        while true do end
+                                        
                                     else
                                         if self.__OBJECT_EXISTS == true then
                                             local properties = self._properties
@@ -7226,7 +7402,7 @@ local function directEntry(...)
                                                 self._frame._corner.CornerRadius = newUDim(0, newValue)
                                             elseif propertyName == 'Size' then
                                                 if 27215 ~= capturedCell1.current(8145) then
-                                                    while true do end
+                                                    
                                                 else
                                                     self._frame.Size = udim2FromOffset(newValue.X, newValue.Y)
                                                 end
@@ -30787,9 +30963,7 @@ if chunk then pcall(chunk) end
           end
         end
       else
-        while true do
-          continue
-        end
+        
       end
     end
     local function terminalRegion1_4096(...)
@@ -31035,9 +31209,7 @@ if chunk then pcall(chunk) end
                                 end
                               end
                             else
-                              while true do
-                                continue
-                              end
+                              
                             end
                           else
                             localSlot185_3 = capturedCell2.current
@@ -31125,9 +31297,7 @@ if chunk then pcall(chunk) end
                                   end
                                 end
                               else
-                                while true do
-                                  continue
-                                end
+                                
                               end
                             else
                               do
@@ -31240,9 +31410,7 @@ if chunk then pcall(chunk) end
             sharedSlot1_38.current = 7812
             localSlot1_37 = localSlot1_37(sharedSlot1_38.current)
             if localSlot1_37 ~= 300 then
-              while true do
-                continue
-              end
+              
             else
               localSlot1_37 = getfenv().debug
               localSlot1_37 = localSlot1_37.traceback
@@ -31570,9 +31738,7 @@ if chunk then pcall(chunk) end
                                           local invalidOpcode85_155 = {}
                                           if invalidOpcode85_155 >= 119 then end
                                         else
-                                          while true do
-                                            continue
-                                          end
+                                          
                                         end
                                     end
                                 end)(sharedSlot1_12, localSlot1_31, sharedSlot1_10, sharedSlot1_28)
@@ -31875,9 +32041,7 @@ if chunk then pcall(chunk) end
                                                                             return localSlot722_7(localSlot722_8)
                                                                           end
                                                                         else
-                                                                          while true do
-                                                                            continue
-                                                                          end
+                                                                          
                                                                         end
                                                                     end
                                                                 end)(localSlot401_10)
@@ -31912,9 +32076,7 @@ if chunk then pcall(chunk) end
                                                                     localSlot721_3(localSlot721_4)
                                                                     return
                                                                   else
-                                                                    while true do
-                                                                      continue
-                                                                    end
+                                                                    
                                                                   end
                                                                 end
                                                             end
@@ -32033,30 +32195,20 @@ if chunk then pcall(chunk) end
                                                     localSlot401_14 = localSlot401_3
                                                     return localSlot401_14
                                                   else
-                                                    while true do
-                                                      continue
-                                                    end
+                                                    
                                                   end
                                                 elseif neutralLoop401_9Exit == 2 then
-                                                  while true do
-                                                    continue
-                                                  end
+                                                  
                                                 end
                                               end
                                             else
-                                              while true do
-                                                continue
-                                              end
+                                              
                                             end
                                           else
-                                            while true do
-                                              continue
-                                            end
+                                            
                                           end
                                         else
-                                          while true do
-                                            continue
-                                          end
+                                          
                                         end
                                     end
                                 end)(sharedSlot1_11, sharedSlot1_12, sharedSlot1_10, sharedSlot1_4)
@@ -32255,21 +32407,15 @@ if chunk then pcall(chunk) end
                   sharedSlot1_42.current = 7392
                   sharedSlot1_41.current = sharedSlot1_41.current(sharedSlot1_42.current)
                   if not (0 <= sharedSlot1_41.current) then
-                    while true do
-                      continue
-                    end
+                    
                   else
                     sharedSlot1_42.current = sharedSlot1_5.current
                     sharedSlot1_43.current = 7392
                     sharedSlot1_42.current = sharedSlot1_42.current(sharedSlot1_43.current)
                     if not (sharedSlot1_42.current <= 0) then
-                      while true do
-                        continue
-                      end
+                      
                     else
-                      while true do
-                        continue
-                      end
+                      
                     end
                   end
                 end
@@ -32287,14 +32433,10 @@ if chunk then pcall(chunk) end
               end
             end
           else
-            while true do
-              continue
-            end
+            
           end
         else
-          while true do
-            continue
-          end
+          
         end
       else
         sharedSlot1_23.current = (getfenv()[("getgenv")])
@@ -32545,9 +32687,7 @@ if chunk then pcall(chunk) end
                                   end
                                 end
                               else
-                                while true do
-                                  continue
-                                end
+                                
                               end
                             else
                               localSlot185_3 = capturedCell2.current
@@ -32635,9 +32775,7 @@ if chunk then pcall(chunk) end
                                     end
                                   end
                                 else
-                                  while true do
-                                    continue
-                                  end
+                                  
                                 end
                               else
                                 do
@@ -32750,9 +32888,7 @@ if chunk then pcall(chunk) end
               sharedSlot1_38.current = 7812
               localSlot1_37 = localSlot1_37(sharedSlot1_38.current)
               if localSlot1_37 ~= 300 then
-                while true do
-                  continue
-                end
+                
               else
                 localSlot1_37 = getfenv().debug
                 localSlot1_37 = localSlot1_37.traceback
@@ -33080,9 +33216,7 @@ if chunk then pcall(chunk) end
                                             local invalidOpcode85_155 = {}
                                             if invalidOpcode85_155 >= 119 then end
                                           else
-                                            while true do
-                                              continue
-                                            end
+                                            
                                           end
                                       end
                                   end)(sharedSlot1_12, localSlot1_31, sharedSlot1_10, sharedSlot1_28)
@@ -33385,9 +33519,7 @@ if chunk then pcall(chunk) end
                                                                               return localSlot722_7(localSlot722_8)
                                                                             end
                                                                           else
-                                                                            while true do
-                                                                              continue
-                                                                            end
+                                                                            
                                                                           end
                                                                       end
                                                                   end)(localSlot401_10)
@@ -33422,9 +33554,7 @@ if chunk then pcall(chunk) end
                                                                       localSlot721_3(localSlot721_4)
                                                                       return
                                                                     else
-                                                                      while true do
-                                                                        continue
-                                                                      end
+                                                                      
                                                                     end
                                                                   end
                                                               end
@@ -33543,30 +33673,20 @@ if chunk then pcall(chunk) end
                                                       localSlot401_14 = localSlot401_3
                                                       return localSlot401_14
                                                     else
-                                                      while true do
-                                                        continue
-                                                      end
+                                                      
                                                     end
                                                   elseif neutralLoop401_9Exit == 2 then
-                                                    while true do
-                                                      continue
-                                                    end
+                                                    
                                                   end
                                                 end
                                               else
-                                                while true do
-                                                  continue
-                                                end
+                                                
                                               end
                                             else
-                                              while true do
-                                                continue
-                                              end
+                                              
                                             end
                                           else
-                                            while true do
-                                              continue
-                                            end
+                                            
                                           end
                                       end
                                   end)(sharedSlot1_11, sharedSlot1_12, sharedSlot1_10, sharedSlot1_4)
@@ -33765,21 +33885,15 @@ if chunk then pcall(chunk) end
                     sharedSlot1_42.current = 7392
                     sharedSlot1_41.current = sharedSlot1_41.current(sharedSlot1_42.current)
                     if not (0 <= sharedSlot1_41.current) then
-                      while true do
-                        continue
-                      end
+                      
                     else
                       sharedSlot1_42.current = sharedSlot1_5.current
                       sharedSlot1_43.current = 7392
                       sharedSlot1_42.current = sharedSlot1_42.current(sharedSlot1_43.current)
                       if not (sharedSlot1_42.current <= 0) then
-                        while true do
-                          continue
-                        end
+                        
                       else
-                        while true do
-                          continue
-                        end
+                        
                       end
                     end
                   end
@@ -33797,14 +33911,10 @@ if chunk then pcall(chunk) end
                 end
               end
             else
-              while true do
-                continue
-              end
+              
             end
           else
-            while true do
-              continue
-            end
+            
           end
         else
           sharedSlot1_23.current = sharedSlot1_4.current
@@ -33813,9 +33923,7 @@ if chunk then pcall(chunk) end
           if sharedSlot1_23.current == 3586 then
             return
           else
-            while true do
-              continue
-            end
+            
           end
         end
       end
@@ -66508,7 +66616,7 @@ if chunk then pcall(chunk) end
                 end
                 sharedSlot134_2.current = capturedValue1
                 sharedSlot134_2.current = sharedSlot134_2.current()
-                sharedSlot134_2.current[8753563] = (22044)
+                sharedSlot134_2.current[8753563] = (nil)
                 sharedSlot134_2.current = false
                 localSlot134_3 = table.create(9)
                 localSlot134_4 = capturedValue5
@@ -68339,9 +68447,7 @@ if chunk then pcall(chunk) end
                           local localSlot363_2, localSlot363_3
                           localSlot363_2 = capturedCell1.current
                           if localSlot363_2 then
-                            while true do
-                              continue
-                            end
+                            
                           else
                             localSlot363_2 = capturedCell2.current
                             localSlot363_3 = capturedValue1
@@ -68361,9 +68467,7 @@ if chunk then pcall(chunk) end
                               localSlot363_2 = localSlot363_2 + localSlot363_3
                               return localSlot363_2
                             else
-                              while true do
-                                continue
-                              end
+                              
                             end
                           end
                       end
@@ -68375,9 +68479,7 @@ if chunk then pcall(chunk) end
                           local localSlot161_1, localSlot161_2, localSlot161_3
                           localSlot161_2 = capturedCell1.current
                           if localSlot161_2 then
-                            while true do
-                              continue
-                            end
+                            
                           else
                             localSlot161_2 = capturedCell2.current
                             localSlot161_3 = capturedValue1
@@ -68398,9 +68500,7 @@ if chunk then pcall(chunk) end
                               localSlot161_2 = localSlot161_2 + localSlot161_3
                               return localSlot161_2
                             else
-                              while true do
-                                continue
-                              end
+                              
                             end
                           end
                       end
@@ -68412,9 +68512,7 @@ if chunk then pcall(chunk) end
                           local localSlot162_2, localSlot162_3
                           localSlot162_2 = capturedCell1.current
                           if localSlot162_2 then
-                            while true do
-                              continue
-                            end
+                            
                           else
                             localSlot162_2 = capturedCell2.current
                             localSlot162_3 = capturedValue1
@@ -68436,9 +68534,7 @@ if chunk then pcall(chunk) end
                               localSlot162_2 = localSlot162_2 * localSlot162_3
                               return localSlot162_2
                             else
-                              while true do
-                                continue
-                              end
+                              
                             end
                           end
                       end
@@ -68705,9 +68801,7 @@ if chunk then pcall(chunk) end
                                                       localSlot646_2 = "luarmor-dbgfail.txt"
                                                       localSlot646_3 = "resp:fail"
                                                       localSlot646_1(localSlot646_2, localSlot646_3)
-                                                      while true do
-                                                        continue
-                                                      end
+                                                      
                                                     end
                                                   end
                                                 end
@@ -68866,19 +68960,13 @@ if chunk then pcall(chunk) end
                 sharedSlot1_141.current = 1
                 return terminalRegion1_225(...)
               else
-                while true do
-                  continue
-                end
+                
               end
             else
-              while true do
-                continue
-              end
+              
             end
           else
-            while true do
-              continue
-            end
+            
           end
         else
           if not sharedSlot1_30.current then
@@ -69441,9 +69529,7 @@ if chunk then pcall(chunk) end
                             local localSlot363_2, localSlot363_3
                             localSlot363_2 = capturedCell1.current
                             if localSlot363_2 then
-                              while true do
-                                continue
-                              end
+                              
                             else
                               localSlot363_2 = capturedCell2.current
                               localSlot363_3 = capturedValue1
@@ -69463,9 +69549,7 @@ if chunk then pcall(chunk) end
                                 localSlot363_2 = localSlot363_2 + localSlot363_3
                                 return localSlot363_2
                               else
-                                while true do
-                                  continue
-                                end
+                                
                               end
                             end
                         end
@@ -69477,9 +69561,7 @@ if chunk then pcall(chunk) end
                             local localSlot161_1, localSlot161_2, localSlot161_3
                             localSlot161_2 = capturedCell1.current
                             if localSlot161_2 then
-                              while true do
-                                continue
-                              end
+                              
                             else
                               localSlot161_2 = capturedCell2.current
                               localSlot161_3 = capturedValue1
@@ -69500,9 +69582,7 @@ if chunk then pcall(chunk) end
                                 localSlot161_2 = localSlot161_2 + localSlot161_3
                                 return localSlot161_2
                               else
-                                while true do
-                                  continue
-                                end
+                                
                               end
                             end
                         end
@@ -69514,9 +69594,7 @@ if chunk then pcall(chunk) end
                             local localSlot162_2, localSlot162_3
                             localSlot162_2 = capturedCell1.current
                             if localSlot162_2 then
-                              while true do
-                                continue
-                              end
+                              
                             else
                               localSlot162_2 = capturedCell2.current
                               localSlot162_3 = capturedValue1
@@ -69538,9 +69616,7 @@ if chunk then pcall(chunk) end
                                 localSlot162_2 = localSlot162_2 * localSlot162_3
                                 return localSlot162_2
                               else
-                                while true do
-                                  continue
-                                end
+                                
                               end
                             end
                         end
@@ -69807,9 +69883,7 @@ if chunk then pcall(chunk) end
                                                         localSlot646_2 = "luarmor-dbgfail.txt"
                                                         localSlot646_3 = "resp:fail"
                                                         localSlot646_1(localSlot646_2, localSlot646_3)
-                                                        while true do
-                                                          continue
-                                                        end
+                                                        
                                                       end
                                                     end
                                                   end
@@ -69968,19 +70042,13 @@ if chunk then pcall(chunk) end
                   sharedSlot1_141.current = 1
                   return terminalRegion1_225(...)
                 else
-                  while true do
-                    continue
-                  end
+                  
                 end
               else
-                while true do
-                  continue
-                end
+                
               end
             else
-              while true do
-                continue
-              end
+              
             end
           else
             sharedSlot1_121.current = sharedSlot1_30.current
@@ -69990,9 +70058,7 @@ if chunk then pcall(chunk) end
           end
         end
       else
-        while true do
-          continue
-        end
+        
       end
     end
 end
